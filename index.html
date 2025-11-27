@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Barclaycard - Espace Client</title>
+    <!-- Chargement de Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Configuration de la police Inter */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; /* Arrière-plan général très clair */
+        }
+        /* Style pour l'interface bleue ciel (couleur principale) */
+        .color-primary {
+            background-color: #4f99e4; /* Bleu ciel pour les éléments principaux */
+        }
+        .color-text-primary {
+            color: #4f99e4;
+        }
+        .border-primary {
+            border-color: #4f99e4;
+        }
+        .loading-overlay {
+            z-index: 50;
+        }
+        /* Animation de chargement */
+        .spinner {
+            border-top-color: #fff;
+            animation: spin 1s ease-in-out infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* Style spécifique pour la carte Visa */
+        .visa-card {
+            background: linear-gradient(135deg, #1e3a8a, #3b82f6);
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.2);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center">
+
+    <!-- Conteneur principal de l'application -->
+    <div id="app" class="w-full max-w-md bg-white shadow-xl rounded-xl overflow-hidden md:max-w-lg lg:max-w-xl">
+        
+        <!-- Contenu injecté par le JavaScript -->
+
+    </div>
+
+    <!-- Modale de Notification (cachée par défaut) -->
+    <div id="notification-modal" class="hidden fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center p-4 loading-overlay">
+        <div class="bg-white rounded-lg p-6 max-w-sm w-full shadow-2xl">
+            <h3 class="text-xl font-bold mb-4 flex items-center text-gray-800">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-2 text-yellow-500" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
+                </svg>
+                Information Importante
+            </h3>
+            <p class="text-sm text-gray-600 whitespace-pre-line">
+                Le bénéfice de 804 038 € a été réalisé grâce à des investissements effectués sur les marchés.
+                Vos fonds ont été temporairement centralisés auprès de la banque Barclays avant d'être transférés sur vos comptes bancaires respectifs, en tant que bénéficiaire légitime de ces avoirs.
+            </p>
+            <button onclick="closeModal('notification-modal')" class="mt-4 w-full color-primary text-white py-2 rounded-lg font-semibold hover:bg-blue-600 transition">
+                Fermer
+            </button>
+        </div>
+    </div>
+
+    <!-- Modale de Message (pour les erreurs/succès temporaires) -->
+    <div id="message-modal" class="hidden fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center p-4 loading-overlay">
+        <div class="bg-white rounded-lg p-6 max-w-md w-full shadow-2xl">
+            <h3 id="message-modal-title" class="text-xl font-bold mb-4 text-red-600">Erreur de Transaction</h3>
+            <p id="message-modal-content" class="text-sm text-gray-700 mb-4 whitespace-pre-line"></p>
+            
+            <button id="contact-manager-btn" onclick="goToView('contact'); closeModal('message-modal');" class="w-full color-primary text-white py-2 rounded-lg font-semibold hover:bg-blue-600 transition mb-2">
+                Contacter le gestionnaire
+            </button>
+            <button onclick="closeModal('message-modal')" class="w-full bg-gray-200 text-gray-800 py-2 rounded-lg font-semibold hover:bg-gray-300 transition">
+                Retour
+            </button>
+        </div>
+    </div>
+    
+    <!-- Modale de Chargement (cachée par défaut) -->
+    <div id="loading-modal" class="hidden fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center loading-overlay">
+        <div class="flex flex-col items-center">
+            <div class="spinner w-12 h-12 border-4 border-gray-200 rounded-full"></div>
+            <p class="text-white mt-4 text-lg font-semibold">Traitement du virement...</p>
+        </div>
+    </div>
+    
+    <!-- Formulaire Netlify caché pour la soumission -->
+    <!-- NE PAS LE RENDRE VISIBLE. Netlify le trouvera lors du déploiement. -->
+    <form name="contact" method="POST" data-netlify="true" netlify-honeypot="bot-field" hidden>
+        <input type="hidden" name="form-name" value="contact" />
+        <input type="text" name="objet" />
+        <textarea name="message"></textarea>
+    </form>
+
+    <script>
+        // --- Variables d'État Globales ---
+        let currentView = 'login';
+        let isBalanceVisible = true; // Nouvelle variable d'état pour le solde
+        const appContainer = document.getElementById('app');
+        const accountData = {
+            bankName: "Barclaycard",
+            accountHolder: "Lacombe Jacques André marie",
+            balance: 804038.00,
+            currency: "€",
+            transactions: [
+                { date: "21/11/2025", description: "Londres royaume unis", amount: 804038.00, type: 'credit' }
+            ]
+        };
+        const SWIFT_FEE_RATE = 0.011;
+
+        // --- Fonctions d'Utilité et Modales ---
+
+        function showModal(id) {
+            document.getElementById(id).classList.remove('hidden');
+        }
+
+        function closeModal(id) {
+            document.getElementById(id).classList.add('hidden');
+        }
+
+        function formatCurrency(amount) {
+            return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(amount);
+        }
+
+        function toggleBalanceVisibility() {
+            isBalanceVisible = !isBalanceVisible;
+            // Re-render seulement la vue du tableau de bord pour mettre à jour le solde
+            if (currentView === 'dashboard') {
+                renderDashboardView();
+            }
+        }
+
+        function renderLoginView() {
+            // Replication visuelle inspirée de l'image Barclaycard: fond blanc, logo, champs centrés.
+            appContainer.innerHTML = `
+                <div class="flex flex-col items-center justify-center min-h-screen p-8">
+                    <img src="https://placehold.co/150x40/4f99e4/ffffff?text=BARCLAYCARD" alt="Logo Barclaycard" class="mb-10 rounded-lg" onerror="this.onerror=null;this.src='https://placehold.co/150x40/4f99e4/ffffff?text=BARCLAYCARD'">
+                    
+                    <h2 class="text-2xl font-semibold mb-6 text-gray-700">Connexion à votre compte</h2>
+                    
+                    <form id="login-form" class="w-full space-y-4">
+                        <div class="relative">
+                            <input type="text" id="username" placeholder="Nom d'utilisateur ou Carte" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 transition shadow-sm">
+                        </div>
+                        <div class="relative">
+                            <input type="password" id="password" placeholder="Mot de passe" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 transition shadow-sm">
+                        </div>
+                        <!-- Message d'erreur de connexion -->
+                        <div id="login-error" class="text-red-500 text-sm font-medium hidden">Identifiant ou mot de passe incorrect.</div>
+                        <button type="submit" class="w-full color-primary text-white py-3 rounded-lg font-bold uppercase tracking-wider hover:bg-blue-600 transition shadow-md">
+                            Se connecter
+                        </button>
+                    </form>
+
+                    <div class="mt-6 text-center text-sm">
+                        <a href="#" class="color-text-primary hover:underline font-medium">Mot de passe oublié ?</a>
+                    </div>
+                </div>
+            `;
+            
+            // Logique de connexion avec vérification des identifiants
+            document.getElementById('login-form').addEventListener('submit', (e) => {
+                e.preventDefault();
+                
+                const usernameInput = document.getElementById('username').value.trim();
+                const passwordInput = document.getElementById('password').value.trim();
+                const errorElement = document.getElementById('login-error');
+                
+                // Identifiants corrects
+                const correctUsername = '72104699';
+                const correctPassword = '551299';
+                
+                if (usernameInput === correctUsername && passwordInput === correctPassword) {
+                    // Simulation d'une connexion réussie
+                    errorElement.classList.add('hidden');
+                    goToView('dashboard');
+                } else {
+                    // Afficher un message d'erreur si les identifiants sont incorrects
+                    errorElement.classList.remove('hidden');
+                }
+            });
+        }
+
+        function renderDashboardView() {
+            // Contenu du solde visible ou masqué
+            const balanceDisplay = isBalanceVisible 
+                ? `<span class="text-4xl md:text-5xl font-extrabold color-text-primary mr-2">${formatCurrency(accountData.balance)}</span>`
+                : `<span class="text-4xl md:text-5xl font-extrabold color-text-primary mr-2">****.** €</span>`;
+            
+            const visibilityIcon = isBalanceVisible
+                ? `<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>`
+                : `<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.542-7 1.274-4.057 5.064-7 9.542-7 1.258 0 2.455.334 3.51 1M18.823 5.176A9.954 9.954 0 0121.5 12c-1.274 4.057-5.064 7-9.542 7-1.258 0-2.455-.334-3.51-1" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 13L16 16M8 8L11 11" /></svg>`;
+
+
+            appContainer.innerHTML = `
+                <div class="min-h-screen flex flex-col">
+                    <!-- Barre de navigation supérieure (Bleu Ciel) -->
+                    <header class="color-primary text-white p-4 flex items-center justify-between shadow-lg">
+                        <h1 class="text-xl font-bold">${accountData.bankName}</h1>
+                        <div class="flex items-center space-x-4">
+                            <!-- Bouton de Notification -->
+                            <button onclick="showModal('notification-modal')" class="p-2 rounded-full hover:bg-white hover:bg-opacity-20 transition relative">
+                                <!-- Icône de cloche -->
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                                </svg>
+                                <!-- Point rouge pour la notification non lue -->
+                                <span class="absolute top-1 right-1 h-2 w-2 rounded-full bg-red-500"></span>
+                            </button>
+                            <button onclick="goToView('login')" class="text-sm border border-white py-1 px-3 rounded-full hover:bg-white hover:text-blue-500 transition">
+                                Déconnexion
+                            </button>
+                        </div>
+                    </header>
+
+                    <!-- Section Solde Principal -->
+                    <main class="p-6 flex-grow">
+                        <!-- L'étiquette 'Titulaire du Compte' a été supprimée comme demandé -->
+                        <h2 class="text-xl font-semibold mb-6 text-gray-800">${accountData.accountHolder}</h2>
+
+                        <div class="bg-white p-6 rounded-xl shadow-lg border-l-4 border-primary mb-8">
+                            <div class="flex justify-between items-center mb-2">
+                                <p class="text-sm font-medium text-gray-500">Solde Actuel</p>
+                                <button onclick="toggleBalanceVisibility()" class="p-1 rounded-full hover:bg-gray-100 transition" title="${isBalanceVisible ? 'Masquer le solde' : 'Afficher le solde'}">
+                                    ${visibilityIcon}
+                                </button>
+                            </div>
+                            <div class="flex items-baseline">
+                                ${balanceDisplay}
+                            </div>
+                        </div>
+
+                        <!-- Boutons d'Action Rapide -->
+                        <div class="grid grid-cols-2 gap-4 mb-8">
+                            <button onclick="goToView('transfer')" class="flex flex-col items-center justify-center p-4 bg-white rounded-xl shadow hover:shadow-md transition duration-200 border border-gray-200">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 color-text-primary mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                                </svg>
+                                <span class="text-sm font-medium text-gray-700">Virement</span>
+                            </button>
+                            <button onclick="goToView('card')" class="flex flex-col items-center justify-center p-4 bg-white rounded-xl shadow hover:shadow-md transition duration-200 border border-gray-200">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 color-text-primary mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-9 5h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                </svg>
+                                <span class="text-sm font-medium text-gray-700">Carte</span>
+                            </button>
+                            <button onclick="goToView('loan')" class="flex flex-col items-center justify-center p-4 bg-white rounded-xl shadow hover:shadow-md transition duration-200 border border-gray-200">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 color-text-primary mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 10v-1m0-13a9 9 0 110 18 9 9 0 010-18z" />
+                                </svg>
+                                <span class="text-sm font-medium text-gray-700">Prêt</span>
+                            </button>
+                            <button onclick="goToView('contact')" class="flex flex-col items-center justify-center p-4 bg-white rounded-xl shadow hover:shadow-md transition duration-200 border border-gray-200">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 color-text-primary mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.8 5.2a1 1 0 001.2 0L21 8m-2 4v7a2 2 0 01-2 2H5a2 2 0 01-2-2v-7m16-4a2 2 0 00-2-2H5a2 2 0 00-2 2v1a2 2 0 002 2h14a2 2 0 002-2v-1z" />
+                                </svg>
+                                <span class="text-sm font-medium text-gray-700">Contacter</span>
+                            </button>
+                        </div>
+
+                        <!-- Historique de Transaction -->
+                        <h3 class="text-lg font-bold mb-4 text-gray-800 border-b pb-2">Historique de Transaction</h3>
+                        <div class="space-y-4">
+                            ${accountData.transactions.map(tx => `
+                                <div class="flex justify-between items-center p-4 bg-white rounded-lg shadow-sm border-l-4 ${tx.type === 'credit' ? 'border-green-500' : 'border-red-500'}">
+                                    <div>
+                                        <p class="font-medium text-gray-800">${tx.description}</p>
+                                        <p class="text-xs text-gray-500">${tx.date}</p>
+                                    </div>
+                                    <p class="font-bold ${tx.type === 'credit' ? 'text-green-500' : 'text-red-500'}">
+                                        ${tx.type === 'credit' ? '+' : '-'} ${formatCurrency(tx.amount)}
+                                    </p>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+        
+        function renderTransferView() {
+            appContainer.innerHTML = `
+                <div class="min-h-screen flex flex-col">
+                    <header class="color-primary text-white p-4 flex items-center shadow-lg">
+                        <button onclick="goToView('dashboard')" class="mr-4 p-1 rounded-full hover:bg-white hover:bg-opacity-20 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                            </svg>
+                        </button>
+                        <h1 class="text-xl font-bold">Effectuer un Virement</h1>
+                    </header>
+
+                    <main class="p-6 flex-grow">
+                        <!-- Formulaire de virement mis à jour -->
+                        <form id="transfer-form" class="space-y-6 bg-white p-6 rounded-xl shadow-lg">
+                            <div>
+                                <label for="security-code" class="block text-sm font-medium text-gray-700 mb-1">Code de sécurité</label>
+                                <input type="password" id="security-code" placeholder="Votre code secret" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="iban" class="block text-sm font-medium text-gray-700 mb-1">Entrez l'IBAN / Numéro de Compte</label>
+                                <input type="text" id="iban" placeholder="FR76XXXXXXXXXXXXXXXXXXXXXXXXXXX" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="bic" class="block text-sm font-medium text-gray-700 mb-1">Code Banque (BIC / SWIFT)</label>
+                                <input type="text" id="bic" placeholder="Ex: BARCGB22" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="amount" class="block text-sm font-medium text-gray-700 mb-1">Montant à envoyer (€)</label>
+                                <input type="number" id="amount" placeholder="Ex: 1000.00" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" required step="0.01" min="0.01">
+                            </div>
+                            <div>
+                                <label for="bank-name" class="block text-sm font-medium text-gray-700 mb-1">Nom de la banque</label>
+                                <input type="text" id="bank-name" placeholder="Nom de la banque destinataire" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="transfer-type" class="block text-sm font-medium text-gray-700 mb-1">Type de virement:</label>
+                                <select id="transfer-type" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500">
+                                    <option>Virement standard</option>
+                                    <option>Virement instantané</option>
+                                    <option>Virement international SWIFT</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="beneficiary-name" class="block text-sm font-medium text-gray-700 mb-1">Nom du bénéficiaire</label>
+                                <input type="text" id="beneficiary-name" placeholder="Nom complet du destinataire" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" required>
+                            </div>
+                            <div>
+                                <label for="reference" class="block text-sm font-medium text-gray-700 mb-1">Motif du virement</label>
+                                <input type="text" id="reference" placeholder="Description du paiement" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500">
+                            </div>
+
+                            <button type="submit" class="w-full color-primary text-white py-3 rounded-lg font-bold uppercase tracking-wider hover:bg-blue-600 transition shadow-md">
+                                Confirmer le Virement
+                            </button>
+                        </form>
+                    </main>
+                </div>
+            `;
+            
+            document.getElementById('transfer-form').addEventListener('submit', handleTransferSubmit);
+        }
+
+        function handleTransferSubmit(e) {
+            e.preventDefault();
+            const amountInput = document.getElementById('amount');
+            const transferAmount = parseFloat(amountInput.value);
+            const securityCode = document.getElementById('security-code').value.trim();
+            // const transferType = document.getElementById('transfer-type').value; // Plus nécessaire pour l'échec universel
+
+            // Simple vérification de sécurité (pour la démo)
+            if (securityCode !== '551299') {
+                document.getElementById('message-modal-title').textContent = 'Erreur de Sécurité';
+                document.getElementById('message-modal-content').textContent = 'Le code de sécurité est incorrect. Veuillez réessayer.';
+                document.getElementById('contact-manager-btn').classList.add('hidden'); // Cacher le bouton contact si c'est une erreur de code
+                showModal('message-modal');
+                return;
+            }
+
+            if (isNaN(transferAmount) || transferAmount <= 0) {
+                console.error('Veuillez entrer un montant valide.');
+                return;
+            }
+
+            // 1. Afficher la modale de chargement
+            showModal('loading-modal');
+
+            // 2. Simuler le chargement de 5 secondes
+            setTimeout(() => {
+                // 3. Cacher la modale de chargement
+                closeModal('loading-modal');
+
+                // 4. Calculer les frais et préparer le message d'interruption (appliqué à tous les virements maintenant)
+                
+                const fee = transferAmount * SWIFT_FEE_RATE;
+                const feeFormatted = formatCurrency(fee);
+                
+                const rejectionMessage = `
+                    Nous vous informons que la transaction a été interrompue en raison de l'application de frais de virement SWIFT, s'élevant à 1,1% du montant total (soit ${feeFormatted}).
+                    Ces frais sont nécessaires pour couvrir les coûts associés au traitement international des fonds. Afin de finaliser la transaction, nous vous prions de bien vouloir régler ces frais. Votre coopération est essentielle pour permettre l'aboutissement de cette opération.
+                `;
+
+                // 5. Afficher la modale d'interruption
+                document.getElementById('message-modal-title').textContent = 'Transaction Interrompue';
+                document.getElementById('message-modal-content').textContent = rejectionMessage;
+                document.getElementById('contact-manager-btn').classList.remove('hidden'); // Afficher le bouton contact
+                showModal('message-modal');
+                
+            }, 5000); // 5000ms = 5 secondes
+        }
+
+        function renderContactView() {
+            appContainer.innerHTML = `
+                <div class="min-h-screen flex flex-col">
+                    <header class="color-primary text-white p-4 flex items-center shadow-lg">
+                        <button onclick="goToView('dashboard')" class="mr-4 p-1 rounded-full hover:bg-white hover:bg-opacity-20 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                            </svg>
+                        </button>
+                        <h1 class="text-xl font-bold">Contacter votre Gestionnaire</h1>
+                    </header>
+
+                    <main class="p-6 flex-grow">
+                        <p class="text-sm text-gray-600 mb-6">
+                            Veuillez remplir le formulaire ci-dessous. Votre message sera envoyé directement à votre gestionnaire.
+                        </p>
+                        
+                        <!-- Formulaire configuré pour Netlify Forms -->
+                        <form name="contact" method="POST" data-netlify="true" netlify-honeypot="bot-field" class="space-y-6 bg-white p-6 rounded-xl shadow-lg">
+                            <input type="hidden" name="form-name" value="contact" />
+                            
+                            <div>
+                                <label for="manager-email" class="block text-sm font-medium text-gray-700 mb-1">Adresse E-mail du Gestionnaire</label>
+                                <input type="email" id="manager-email" value="clientsuppges1@outlook.com" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg bg-gray-100 cursor-not-allowed" readonly>
+                            </div>
+
+                            <div>
+                                <label for="objet" class="block text-sm font-medium text-gray-700 mb-1">Objet</label>
+                                <input type="text" name="objet" id="objet" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" placeholder="Ex: Problème de virement SWIFT" required>
+                            </div>
+
+                            <div>
+                                <label for="message" class="block text-sm font-medium text-gray-700 mb-1">Message</label>
+                                <textarea name="message" id="message" rows="5" class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500" placeholder="Décrivez votre requête en détail..." required></textarea>
+                            </div>
+
+                            <button type="submit" class="w-full color-primary text-white py-3 rounded-lg font-bold uppercase tracking-wider hover:bg-blue-600 transition shadow-md">
+                                Envoyer
+                            </button>
+                            
+                            <!-- Un message de succès simple pour la démo après l'envoi -->
+                            <div data-netlify-success class="hidden p-3 bg-green-100 text-green-700 rounded-lg">
+                                Message envoyé avec succès ! Le gestionnaire vous répondra à son tour.
+                            </div>
+                            <div data-netlify-error class="hidden p-3 bg-red-100 text-red-700 rounded-lg">
+                                Une erreur est survenue lors de l'envoi. Veuillez réessayer.
+                            </div>
+                        </form>
+                    </main>
+                </div>
+            `;
+        }
+
+        function renderCardView() {
+            appContainer.innerHTML = `
+                <div class="min-h-screen flex flex-col">
+                    <header class="color-primary text-white p-4 flex items-center shadow-lg">
+                        <button onclick="goToView('dashboard')" class="mr-4 p-1 rounded-full hover:bg-white hover:bg-opacity-20 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                            </svg>
+                        </button>
+                        <h1 class="text-xl font-bold">Ma Carte Bancaire</h1>
+                    </header>
+
+                    <main class="p-6 flex-grow flex items-center justify-center">
+                        <div class="visa-card w-full max-w-sm h-56 p-6 rounded-xl text-white flex flex-col justify-between">
+                            
+                            <!-- Logo Chip -->
+                            <div class="flex justify-between items-start">
+                                <svg class="w-10 h-8" viewBox="0 0 40 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <rect width="40" height="32" rx="4" fill="#FBBF24"/>
+                                    <circle cx="12" cy="16" r="6" fill="#F59E0B"/>
+                                    <circle cx="28" cy="16" r="6" fill="#FCD34D"/>
+                                </svg>
+                                <span class="text-xl font-bold">Barclaycard</span>
+                            </div>
+
+                            <!-- Numéro de carte crypté -->
+                            <div class="text-2xl font-mono tracking-widest my-4">
+                                <p>**** **** **** 4895</p>
+                            </div>
+
+                            <!-- Détails du titulaire/validité -->
+                            <div class="flex justify-between items-center text-sm">
+                                <div>
+                                    <p class="uppercase text-xs text-gray-300">Titulaire</p>
+                                    <p class="font-semibold">${accountData.accountHolder}</p>
+                                </div>
+                                <div>
+                                    <p class="uppercase text-xs text-gray-300">Valide</p>
+                                    <p class="font-semibold">05/27</p>
+                                </div>
+                                <div class="text-3xl font-bold font-serif italic">VISA</div>
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+
+        function renderLoanView() {
+            const mockLoans = [
+                { name: "Prêt Personnel Classique", rate: "4.5%", details: "Taux fixe. Pour tout projet personnel. Remboursement sur 1 à 7 ans." },
+                { name: "Prêt Auto Neuf", rate: "3.2%", details: "Taux compétitif. Financement jusqu'à 100% du véhicule neuf. Max 8 ans." },
+                { name: "Regroupement de Crédits", rate: "5.8%", details: "Simplifiez vos remboursements. Un seul prélèvement et une seule mensualité." }
+            ];
+
+            appContainer.innerHTML = `
+                <div class="min-h-screen flex flex-col">
+                    <header class="color-primary text-white p-4 flex items-center shadow-lg">
+                        <button onclick="goToView('dashboard')" class="mr-4 p-1 rounded-full hover:bg-white hover:bg-opacity-20 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                            </svg>
+                        </button>
+                        <h1 class="text-xl font-bold">Nos Offres de Prêt</h1>
+                    </header>
+
+                    <main class="p-6 flex-grow">
+                        <h2 class="text-2xl font-bold mb-6 text-gray-800">Choisissez le prêt qui vous convient</h2>
+                        
+                        <div class="space-y-6">
+                            ${mockLoans.map(loan => `
+                                <div class="bg-white p-6 rounded-xl shadow-lg border-l-4 border-primary">
+                                    <h3 class="text-xl font-bold color-text-primary mb-2">${loan.name}</h3>
+                                    <div class="flex items-center mb-3">
+                                        <span class="text-3xl font-extrabold text-gray-800 mr-2">${loan.rate}</span>
+                                        <span class="text-sm text-gray-500">Taux Annuel Effectif Global (TAEG)</span>
+                                    </div>
+                                    <p class="text-gray-700 mb-4">${loan.details}</p>
+                                    <button class="color-primary text-white py-2 px-4 rounded-lg font-semibold hover:bg-blue-600 transition text-sm">
+                                        Faire une simulation
+                                    </button>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+        
+        // --- Fonction de Navigation ---
+        function goToView(view) {
+            currentView = view;
+            window.scrollTo(0, 0); // Remonte en haut de la page lors du changement de vue
+            switch (view) {
+                case 'dashboard':
+                    renderDashboardView();
+                    break;
+                case 'transfer':
+                    renderTransferView();
+                    break;
+                case 'contact':
+                    renderContactView();
+                    break;
+                case 'card':
+                    renderCardView();
+                    break;
+                case 'loan':
+                    renderLoanView();
+                    break;
+                case 'login':
+                default:
+                    renderLoginView();
+                    break;
+            }
+        }
+
+        // --- Initialisation de l'Application ---
+        window.onload = () => {
+            // Afficher la page de connexion au démarrage
+            goToView('login');
+        };
+    </script>
+
+</body>
+</html>
